@@ -1,0 +1,177 @@
+# Uncomment these then terraform apply before running terraform destroy
+# > Destroy auto-scaling groups before terraform destroy, set desired count to 0 prior
+# > Remove s3 bucket content for cloudtrail
+rds_deletion_protection = false
+rds_skip_final_snapshot = true
+cloudtrail_enabled      = false
+
+# Default
+project_name = "scrooge-crm"
+environment  = "dev"
+region       = "ap-southeast-1"
+
+# Cognito
+user_pool_domain_prefix    = "scrooge-bank"
+mfa_enabled                = true
+sign_in_with_email_enabled = true
+callback_urls              = ["http://localhost:5173/auth/callback", "https://itsag2t4.com/auth/callback"]
+logout_urls                = ["http://localhost:5173/logout", "https://itsag2t4.com/logout"]
+cognito_groups = {
+  admins = {
+    name        = "Admins"
+    description = "Administrators group"
+    precedence  = 1
+  }
+
+  agents = {
+    name        = "Agents"
+    description = "Regular users group"
+    precedence  = 10
+  }
+}
+
+# Network
+vpc_cidr                    = "10.10.0.0/16"
+azs                         = ["ap-southeast-1a", "ap-southeast-1b"]
+public_subnet_cidrs         = ["10.10.0.0/24", "10.10.1.0/24"]
+private_subnet_cidrs        = ["10.10.10.0/24", "10.10.11.0/24"]
+db_subnet_cidrs             = ["10.10.20.0/24", "10.10.21.0/24"]
+allowed_cidrs               = ["0.0.0.0/0"]
+allowed_ssh_cidrs           = ["210.10.76.0/32", "202.161.35.27/32"]
+enable_nat_gateway          = true
+single_nat_gateway          = true
+flow_logs_retention_in_days = 90
+# S3 uses a gateway endpoint; the rest are interface endpoints for private AWS API access.
+gateway_endpoints = ["s3"]
+interface_endpoints = [
+  "ecr.api",
+  "ecr.dkr",
+  "logs",
+  "monitoring",
+  "ssm",
+  "ec2",
+  "ssmmessages",
+  "ec2messages",
+  "kms"
+]
+
+# Storage (S3 & SFTP)
+enable_sftp  = true
+rds_password = "<insert password here>"
+
+# Compute
+ecs_instance_type    = "t3.medium"
+ecs_instance_desired = 2
+ecs_instance_min     = 2
+ecs_instance_max     = 4
+ecs_services = {
+  user = {
+    container_image   = "026091617737.dkr.ecr.ap-southeast-1.amazonaws.com/user-service:latest"
+    container_port    = 3001
+    cpu               = 1024
+    memory            = 2048
+    desired_count     = 2
+    health_check_path = "/health"
+    path_patterns     = ["/api/admin/users*"]
+  }
+  client = {
+    container_image   = "026091617737.dkr.ecr.ap-southeast-1.amazonaws.com/client-service:latest"
+    container_port    = 8080
+    cpu               = 1024
+    memory            = 2048
+    desired_count     = 2
+    health_check_path = "/actuator/health"
+    path_patterns     = ["/api/clients*", "/api/accounts*", "/api/client-verification*", "/api/client*"]
+  }
+  transaction = {
+    container_image   = "026091617737.dkr.ecr.ap-southeast-1.amazonaws.com/transaction-service:latest"
+    container_port    = 8080
+    cpu               = 1024
+    memory            = 2048
+    desired_count     = 2
+    health_check_path = "/health"
+    path_patterns = ["/api/transactions*", "/api/admin/fetch-transactions*", "/api/admin/ingestions*"]
+  }
+  logging = {
+    container_image   = "026091617737.dkr.ecr.ap-southeast-1.amazonaws.com/logging-service:latest"
+    container_port    = 8082
+    cpu               = 1024
+    memory            = 2048
+    desired_count     = 2
+    health_check_path = "/health"
+  }
+  llm-service = {
+    container_image                   = "026091617737.dkr.ecr.ap-southeast-1.amazonaws.com/llm-service:latest"
+    container_port                    = 8001
+    cpu                               = 2048
+    memory                            = 8192
+    desired_count                     = 1
+    gpu_count                         = 1
+    instance_type                     = "g4dn.xlarge"
+    instance_desired                  = 1
+    instance_min                      = 1
+    instance_max                      = 1
+    health_check_path                 = "/health"
+    health_check_grace_period_seconds = 1800
+    model_store_enabled               = true
+    model_s3_uri                      = "s3://scrooge-crm-llms-ap-southeast-1-prod/models/Qwen2.5-1.5B-Instruct"
+  
+    root_volume_size                  = 150
+    root_volume_type                  = "gp3"
+    path_patterns                     = ["/v1/chat/*", "/v1/vllm/*"]
+    environment = {
+  
+  
+      LLM_ALLOWED_ORIGINS = "https://itsag2t4.com,https://www.itsag2t4.com,https://api.itsag2t4.com"
+    }
+  }
+}
+
+# Transaction / SFTP ingestion
+# Deploy the mock bank first: cd prod-test/smoke-bank && ./deploy.sh
+# Then paste the output values below.
+enable_sftp_bastion     = true
+transaction_s3_enabled  = true
+transaction_sqs_enabled = true
+sftp_host               = "3.1.65.17"  # from: terraform -chdir=prod-test/smoke-bank output sftp_host
+sftp_port               = "2222"
+sftp_username           = "bankuser"
+sftp_password           = "bankpass"
+sftp_remote_dir         = "transactions"
+sftp_schedule           = "rate(1 minute)" 
+
+# Edge
+domain_name                        = "itsag2t4.com"
+waf_enabled                        = true
+cloudfront_acm_certificate_arn     = "arn:aws:acm:us-east-1:026091617737:certificate/ba355d22-558d-4145-94d6-820c7fac40e2"
+cloudfront_waf_acl_arn             = "arn:aws:wafv2:us-east-1:026091617737:global/webacl/CreatedByCloudFront-b395ae39/6dc5ad34-59ae-4480-97f3-4e539e7272c3"
+create_hosted_zone                 = false
+hosted_zone_id                     = "Z09624556L8S1KCZP6EG"
+existing_cloudfront_hosted_zone_id = ""
+static_subdomain                   = ""
+api_subdomain                      = "api"
+alb_subdomain                      = "alb"
+api_enable_custom_domain           = true
+api_certificate_arn                = "arn:aws:acm:ap-southeast-1:026091617737:certificate/425b7c08-1df8-4b92-8ecc-aae53fab6118"
+alb_acm_certificate_arn            = "arn:aws:acm:ap-southeast-1:026091617737:certificate/f541405b-677f-4fe3-85eb-76a3f0fa9cbe"
+api_cors_allow_origins             = ["https://itsag2t4.com", "https://api.itsag2t4.com", "https://www.itsag2t4.com"]
+api_use_vpc_link                   = false
+manage_static_frontend             = false
+existing_static_bucket_name        = "www.itsag2t4.com"
+existing_cloudfront_domain_name    = "dcc80qoq7pupu.cloudfront.net"
+create_static_dns_record           = false
+create_alb_dns_record              = true
+
+# Ops
+# cloudtrail_enabled        = true # Comment this out if prepping for destroy
+cloudtrail_retention_days = 90
+enable_ops_alarms         = true
+
+# Verification email delivery for client-service.
+verification_email_enabled = true
+verification_email_from = "no-reply@itsag2t4.com"
+verification_base_url  = "https://api.itsag2t4.com"
+ses_email_identities = [
+  "receivers@email.com"
+]
+ses_domain = "itsag2t4.com"
